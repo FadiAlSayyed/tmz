@@ -42,6 +42,7 @@
             <select id="paperWidth" title="عرض الورق">
                 <option value="80">ورق 80 مم (576 نقطة)</option>
                 <option value="58">ورق 58 مم (384 نقطة)</option>
+                <option value="104">رأس 4 إنش 104 مم (832 نقطة)</option>
             </select>
         </div>
         <div class="row" style="margin-top: 8px;">
@@ -57,6 +58,11 @@
             <button id="btnReceipt" class="green" disabled>إيصال تجريبي (عربي)</button>
             <button id="btnPreview" class="light">معاينة الإيصال</button>
         </div>
+        <div class="row" style="margin-top: 8px;">
+            <button id="btnTsplText" class="green" disabled>نص تجريبي (TSPL)</button>
+            <button id="btnTsplReceipt" class="green" disabled>إيصال تجريبي (TSPL)</button>
+        </div>
+        <p class="hint">أزرار TSPL لطابعات الملصقات: إن كانت الطابعة في وضع الملصقات (Label) فهي تتجاهل أوامر ESC/POS ولا تطبع شيئاً.</p>
         <p class="hint">«نص تجريبي» يرسل أوامر ESC/POS نصية بالإنجليزية. «إيصال تجريبي» يرسم إيصالاً عربياً كصورة بعرض الطباعة الكامل ويرسله كما تفعل الطباعة المباشرة في النظام.</p>
         <canvas id="preview" width="576" height="10" hidden></canvas>
     </div>
@@ -106,9 +112,12 @@
     function setPrintButtons(enabled) {
         document.getElementById('btnText').disabled = !enabled;
         document.getElementById('btnReceipt').disabled = !enabled;
+        document.getElementById('btnTsplText').disabled = !enabled;
+        document.getElementById('btnTsplReceipt').disabled = !enabled;
     }
     function pause(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
-    function paperDots() { return document.getElementById('paperWidth').value === '58' ? 384 : 576; }
+    function paperDots() { var v = document.getElementById('paperWidth').value; return v === '58' ? 384 : (v === '104' ? 832 : 576); }
+    function paperMm() { return +document.getElementById('paperWidth').value; }
 
     /* ---------- connecting ---------- */
     async function connect() {
@@ -263,7 +272,39 @@
         return new Uint8Array(out);
     }
 
+    /* ---------- TSPL (label mode): the same tests in the label printer language ---------- */
+    function tsplText() {
+        var commands = 'SIZE ' + paperMm() + ' mm,30 mm\r\nGAP 0 mm,0 mm\r\nDIRECTION 0\r\nCLS\r\n' +
+            'TEXT 20,20,"3",0,1,1,"TMZ TEST (TSPL)"\r\n' +
+            'TEXT 20,70,"2",0,1,1,"Printer: ' + (device && device.name || '-') + '"\r\n' +
+            'TEXT 20,110,"2",0,1,1,"Paper: ' + paperMm() + ' mm"\r\n' +
+            'BAR 0,150,' + paperDots() + ',4\r\nPRINT 1\r\n';
+        return new Uint8Array(asciiBytes(commands));
+    }
+    /* the picture as a TSPL BITMAP: in TSPL a 0 bit prints (black), 1 is white */
+    function tsplBitmap(canvas) {
+        var W = canvas.width, H = canvas.height, bytesPerRow = W / 8;
+        var pixels = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+        var heightMm = Math.ceil(H / 8) + 2;
+        var head = asciiBytes('SIZE ' + paperMm() + ' mm,' + heightMm + ' mm\r\nGAP 0 mm,0 mm\r\nDIRECTION 0\r\nCLS\r\n' +
+                              'BITMAP 0,0,' + bytesPerRow + ',' + H + ',0,');
+        var data = new Array(bytesPerRow * H);
+        for (var y = 0; y < H; y++) {
+            for (var xb = 0; xb < bytesPerRow; xb++) {
+                var byte = 0xFF;
+                for (var bit = 0; bit < 8; bit++) {
+                    var i = (y * W + xb * 8 + bit) * 4;
+                    if ((pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114) < 150) byte &= ~(0x80 >> bit);
+                }
+                data[y * bytesPerRow + xb] = byte & 255;
+            }
+        }
+        return new Uint8Array(head.concat(data, asciiBytes('\r\nPRINT 1\r\n')));
+    }
+
     document.getElementById('btnConnect').addEventListener('click', connect);
+    document.getElementById('btnTsplText').addEventListener('click', function () { send(tsplText()); });
+    document.getElementById('btnTsplReceipt').addEventListener('click', function () { send(tsplBitmap(drawReceipt())); });
     document.getElementById('channel').addEventListener('change', function () {
         writeCharacteristic = writableCharacteristics[+this.value] || writeCharacteristic;
         log('Writing to ' + writeCharacteristic.uuid);
@@ -275,7 +316,7 @@
         try { navigator.clipboard.writeText(logBox.textContent); setStatus('تم نسخ السجل', 'ok'); } catch (e) { }
     });
 
-    log('Page ready (version 2: data channel 2af1 first). bluetooth=' + !!navigator.bluetooth + ', secure=' + window.isSecureContext);
+    log('Page ready (version 3: ESC/POS + TSPL). bluetooth=' + !!navigator.bluetooth + ', secure=' + window.isSecureContext);
 })();
 </script>
 </body>
