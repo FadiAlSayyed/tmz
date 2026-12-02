@@ -44,6 +44,9 @@
                 <option value="58">ورق 58 مم (384 نقطة)</option>
             </select>
         </div>
+        <div class="row" style="margin-top: 8px;">
+            <select id="channel" title="قناة الإرسال إلى الطابعة" hidden></select>
+        </div>
         <div id="status">غير متصل</div>
         <p class="hint">أغلق تطبيقات الطابعة الأخرى (Pos-Printer و4Barcode) قبل الاتصال: الطابعة تقبل اتصالاً واحداً.</p>
     </div>
@@ -86,7 +89,12 @@
     var CHUNK_SIZE = 100;          // bytes per write (below the usual iPhone BLE packet size)
     var CHUNK_PAUSE_MS = 25;       // the printer's small buffer needs a pause between packets
 
-    var device = null, writeCharacteristic = null;
+    var device = null, writeCharacteristic = null, writableCharacteristics = [];
+
+    /* the usual print-data channels first, a vendor settings channel last */
+    var DATA_CHANNELS = ['00002af1-0000-1000-8000-00805f9b34fb', '0000ff02-0000-1000-8000-00805f9b34fb',
+                         '49535343-8841-43f4-a8d4-ecbe34729bb3', '0000ffe1-0000-1000-8000-00805f9b34fb'];
+    function channelRank(uuid) { var i = DATA_CHANNELS.indexOf(uuid); return i < 0 ? 99 : i; }
     var logBox = document.getElementById('log'), statusBox = document.getElementById('status');
 
     function log(text) {
@@ -111,6 +119,7 @@
         }
         try {
             setStatus('اختر الطابعة من القائمة...');
+            writableCharacteristics = [];
             device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: PRINTER_SERVICES });
             log('Device: ' + (device.name || '(no name)') + '  id=' + device.id);
             device.addEventListener('gattserverdisconnected', function () {
@@ -128,13 +137,22 @@
                     var p = characteristics[c].properties;
                     var flags = [p.read ? 'read' : '', p.write ? 'write' : '', p.writeWithoutResponse ? 'writeNoResp' : '', p.notify ? 'notify' : ''].filter(Boolean).join(',');
                     log('  service ' + services[s].uuid + '  char ' + characteristics[c].uuid + '  [' + flags + ']');
-                    if (!writeCharacteristic && (p.writeWithoutResponse || p.write)) writeCharacteristic = characteristics[c];
+                    if (p.writeWithoutResponse || p.write) writableCharacteristics.push(characteristics[c]);
                 }
             }
-            if (!writeCharacteristic) {
+            if (!writableCharacteristics.length) {
                 setStatus('اتصل بالطابعة، لكن لم أجد قناة للكتابة - أرسل السجل', 'bad');
                 return;
             }
+            /* 2026-12-02: the first writable channel of the XP-P442B (service e7810a71...) is the printer's
+               settings channel - the data was accepted but nothing printed. The print data channel is chosen
+               by its known id first (18f0/2af1 on Xprinter), the others stay in the list to try. */
+            writableCharacteristics.sort(function (a, b) { return channelRank(a.uuid) - channelRank(b.uuid); });
+            var picker = document.getElementById('channel'), html = '';
+            for (var k = 0; k < writableCharacteristics.length; k++)
+                html += '<option value="' + k + '">' + writableCharacteristics[k].service.uuid.slice(0, 8) + ' / ' + writableCharacteristics[k].uuid.slice(0, 8) + (k === 0 ? ' (مقترحة)' : '') + '</option>';
+            picker.innerHTML = html; picker.hidden = false;
+            writeCharacteristic = writableCharacteristics[0];
             log('Writing to ' + writeCharacteristic.uuid);
             setStatus('متصل: ' + (device.name || 'الطابعة'), 'ok');
             setPrintButtons(true);
@@ -246,6 +264,10 @@
     }
 
     document.getElementById('btnConnect').addEventListener('click', connect);
+    document.getElementById('channel').addEventListener('change', function () {
+        writeCharacteristic = writableCharacteristics[+this.value] || writeCharacteristic;
+        log('Writing to ' + writeCharacteristic.uuid);
+    });
     document.getElementById('btnText').addEventListener('click', function () { send(textTest()); });
     document.getElementById('btnReceipt').addEventListener('click', function () { send(rasterBytes(drawReceipt())); });
     document.getElementById('btnPreview').addEventListener('click', function () { drawReceipt(); });
