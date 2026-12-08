@@ -102,7 +102,7 @@
 (function () {
     'use strict';
 
-    var PAGE_VERSION = 7;
+    var PAGE_VERSION = 8;
 
     /* ---------------- settings kept in this browser ---------------- */
     function store(key, value) {
@@ -441,6 +441,8 @@
     document.getElementById('btnCopy').addEventListener('click', function () { try { navigator.clipboard.writeText(logBox.textContent); setStatus('تم نسخ السجل', 'ok'); } catch (e) { } });
 
     log('Page ready (version ' + PAGE_VERSION + ': print bridge). bluetooth=' + !!navigator.bluetooth + ', opener=' + !!window.opener);
+    /* version 8: opened from TMZ - the close button is there from the start (cancel, or after a failed print) */
+    document.getElementById('btnClose').hidden = !window.opener;
     readJobFromAddress();
     announceReady();
     setTimeout(announceReady, 700); setTimeout(announceReady, 2000);    // TMZ may still be preparing the receipt
