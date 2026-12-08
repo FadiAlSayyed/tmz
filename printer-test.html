@@ -101,7 +101,7 @@
 (function () {
     'use strict';
 
-    var PAGE_VERSION = 9;
+    var PAGE_VERSION = 11;
 
     /* ---------------- settings kept in this browser ---------------- */
     function store(key, value) {
@@ -340,6 +340,7 @@
         if (job.language === 'tspl' || job.language === 'escpos') { languageBox.value = job.language; store('language', job.language); }
         log('Receipt received (' + source + '): ' + (job.title || '') + ', ' + (job.lines || []).length + ' line(s)');
         document.getElementById('jobHint').textContent = 'الوصل: ' + (job.title || '') + ' - اضغط «طباعة الوصل» ثم اختر الطابعة.';
+        document.getElementById('btnClose').hidden = false;               // a receipt from TMZ: the way back is always there
         drawCurrent();
         setStatus('الوصل جاهز للطباعة', 'ok');
     }
@@ -387,7 +388,6 @@
             await send(languageBox.value === 'escpos' ? escposBytes(jobCanvas) : tsplBytes(jobCanvas));
             setStatus('تمت الطباعة', 'ok');
             if (window.opener) { try { window.opener.postMessage({ type: 'tmz-bridge-printed' }, '*'); } catch (e) { } }
-            document.getElementById('btnClose').hidden = !window.opener;
         } catch (error) {
             setStatus('فشلت الطباعة: ' + error.message, 'bad');
             log('PRINT ERROR ' + error.name + ': ' + error.message);
@@ -407,12 +407,43 @@
     }
 
     /* 2. fallback: the address after #job= (base64 of the UTF-8 JSON) */
-    function readJobFromAddress() {
+    /* version 11: &img=<width>x<height>x<1 deflated / 0 raw>.<base64url> - the receipt drawn by TMZ, 1 bit per dot
+       (1 = black), zlib-deflated; turned back into a picture here */
+    function base64UrlBytes(text) {
+        var binary = atob(decodeURIComponent(text).replace(/-/g, '+').replace(/_/g, '/')), bytes = new Uint8Array(binary.length);
+        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+    }
+    async function unpackPicture(W, H, deflated, text) {
+        var bytes = base64UrlBytes(text);
+        if (deflated) {
+            if (!window.DecompressionStream) throw new Error('DecompressionStream is missing');
+            bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+        }
+        var bytesPerRow = Math.ceil(W / 8), canvas = document.createElement('canvas');
+        canvas.width = W; canvas.height = H;
+        var context = canvas.getContext('2d'), image = context.createImageData(W, H), data = image.data;
+        for (var y = 0; y < H; y++)
+            for (var x = 0; x < W; x++) {
+                var black = bytes[y * bytesPerRow + (x >> 3)] & (0x80 >> (x & 7)), i = (y * W + x) * 4;
+                data[i] = data[i + 1] = data[i + 2] = black ? 0 : 255; data[i + 3] = 255;
+            }
+        context.putImageData(image, 0, 0);
+        return canvas.toDataURL('image/png');
+    }
+    async function readJobFromAddress() {
         var match = /[#&]job=([^&]+)/.exec(location.hash);
         if (!match) return;
         try {
             var base64 = decodeURIComponent(match[1]).replace(/-/g, '+').replace(/_/g, '/');
-            showJob(JSON.parse(decodeURIComponent(escape(atob(base64)))), 'address');
+            var addressJob = JSON.parse(decodeURIComponent(escape(atob(base64))));
+            var picture = /[#&]img=(\d+)x(\d+)x([01])\.([^&]+)/.exec(location.hash);
+            if (picture) {
+                try { addressJob.image = await unpackPicture(+picture[1], +picture[2], picture[3] === '1', picture[4]); }
+                catch (e) { log('Picture in the address: ' + e.message); }
+            }
+            if (jobSource.indexOf('message') === 0) return;                 // the message (with the logo) came first
+            showJob(addressJob, 'address');
         } catch (e) { log('Could not read #job: ' + e.message); }
     }
 
@@ -427,7 +458,16 @@
     var settingsPart = document.getElementById('settings');
     settingsPart.open = store('open') === '1';
     settingsPart.addEventListener('toggle', function () { store('open', settingsPart.open ? '1' : '0'); });
-    document.getElementById('btnClose').addEventListener('click', function () { window.close(); });
+    /* version 10: some iPhone / iPad Bluetooth browsers open this tab without a link back to TMZ (no opener, the receipt
+       comes in the address): the button closes the tab where allowed, else goes back, else says where TMZ is */
+    document.getElementById('btnClose').addEventListener('click', function () {
+        try { window.close(); } catch (e) { }
+        setTimeout(function () {
+            if (window.closed) return;
+            if (history.length > 1) history.back();
+            else setStatus('ارجع إلى تبويب النظام من قائمة التبويبات في المتصفح', 'bad');
+        }, 300);
+    });
     document.getElementById('btnCopy').addEventListener('click', function () { try { navigator.clipboard.writeText(logBox.textContent); setStatus('تم نسخ السجل', 'ok'); } catch (e) { } });
 
     log('Page ready (version ' + PAGE_VERSION + ': print bridge). bluetooth=' + !!navigator.bluetooth + ', opener=' + !!window.opener);
