@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>طباعة الوصل عبر البلوتوث - TMZ</title>
 <!--
-    printer-test.html - version 4 (2026-12-06): the Bluetooth print BRIDGE of TMZ.
+    printer-test.html - version 6 (2026-12-08): the Bluetooth print BRIDGE of TMZ. «طباعة بلوتوث» of the mini print
+    dialog opens this page by itself when TMZ runs on http, and sends the paper width and the printer language too.
     TMZ runs on http, and Web Bluetooth works only on an https page, so «طباعة مصغرة» opens this page
     (https, GitHub Pages) in a popup and sends it the receipt:
       1. this page tells its opener it is ready:      {type: 'tmz-bridge-ready'}
@@ -101,7 +102,7 @@
 (function () {
     'use strict';
 
-    var PAGE_VERSION = 4;
+    var PAGE_VERSION = 7;
 
     /* ---------------- settings kept in this browser ---------------- */
     function store(key, value) {
@@ -150,7 +151,19 @@
         try {
             setStatus('اختر الطابعة من القائمة...');
             writableCharacteristics = [];
-            device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: PRINTER_SERVICES });
+            /* 2026-12-08 diagnosis (Android: the chooser did not open) - logged without waiting, so the tap
+               still counts as a user gesture for requestDevice */
+            log('requestDevice... UA=' + navigator.userAgent);
+            if (navigator.bluetooth.getAvailability) navigator.bluetooth.getAvailability().then(function (available) { log('Bluetooth available (adapter): ' + available); }, function (e) { log('getAvailability error: ' + e.message); });
+            var chooserShown = false;
+            var chooserTimer = setTimeout(function () {
+                if (chooserShown) return;
+                log('No device chosen after 15 s - the chooser may be blocked (permission / browser)');
+                setStatus('لم تظهر قائمة الأجهزة: تأكد أنه Google Chrome، وأن إذن «الأجهزة القريبة» (أو الموقع في Android 11 وأقدم) مفعّل لـ Chrome - ثم أعد تحميل الصفحة', 'bad');
+            }, 15000);
+            try {
+                device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: PRINTER_SERVICES });
+            } finally { chooserShown = true; clearTimeout(chooserTimer); }
             log('Device: ' + (device.name || '(no name)'));
             device.addEventListener('gattserverdisconnected', function () { writeCharacteristic = null; log('Disconnected'); });
             var server = await device.gatt.connect();
@@ -324,22 +337,46 @@
     function showJob(newJob, source) {
         if (!newJob || typeof newJob !== 'object') return;
         job = newJob; jobSource = source;
+        /* version 6 (2026-12-08): TMZ sends the paper width and the printer language of its mini print dialog */
+        if ([58, 80, 104].indexOf(+job.paper) >= 0) { paperBox.value = String(+job.paper); store('paper', paperBox.value); }
+        if (job.language === 'tspl' || job.language === 'escpos') { languageBox.value = job.language; store('language', job.language); }
         log('Receipt received (' + source + '): ' + (job.title || '') + ', ' + (job.lines || []).length + ' line(s)');
         document.getElementById('jobHint').textContent = 'الوصل: ' + (job.title || '') + ' - اضغط «طباعة الوصل» ثم اختر الطابعة.';
         drawCurrent();
         setStatus('الوصل جاهز للطباعة', 'ok');
     }
 
+    /* version 7: TMZ sends the receipt already drawn (job.image, at job.paper) - the same picture as its own
+       Bluetooth / RawBT / PDF print, tables included; this page only prints it. Without a picture (an old TMZ, or
+       the #job address) the page draws the receipt itself. */
     function drawCurrent() {
         if (!job) return;
-        drawReceipt(job, function (canvas) {
-            jobCanvas = canvas;
-            var preview = document.getElementById('preview');
-            preview.width = canvas.width; preview.height = canvas.height;
-            preview.getContext('2d').drawImage(canvas, 0, 0);
-            preview.hidden = false;
-            document.getElementById('btnPrint').disabled = false;
-        });
+        var paperLocked = !!job.image;
+        paperBox.disabled = paperLocked;
+        if (paperLocked) {
+            var picture = new Image();
+            picture.onload = function () {
+                var canvas = document.createElement('canvas');
+                canvas.width = picture.naturalWidth; canvas.height = picture.naturalHeight;
+                var context = canvas.getContext('2d');
+                context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+                context.drawImage(picture, 0, 0);
+                showCanvas(canvas);
+                log('Picture from TMZ: ' + canvas.width + ' x ' + canvas.height + ' dots');
+            };
+            picture.onerror = function () { log('The picture from TMZ could not be read - drawing here'); delete job.image; drawCurrent(); };
+            picture.src = job.image;
+            return;
+        }
+        drawReceipt(job, showCanvas);
+    }
+    function showCanvas(canvas) {
+        jobCanvas = canvas;
+        var preview = document.getElementById('preview');
+        preview.width = canvas.width; preview.height = canvas.height;
+        preview.getContext('2d').drawImage(canvas, 0, 0);
+        preview.hidden = false;
+        document.getElementById('btnPrint').disabled = false;
     }
 
     async function printJob() {
