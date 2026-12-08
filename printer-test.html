@@ -39,62 +39,61 @@
            border-radius: 10px; padding: 10px; max-height: 260px; overflow: auto; margin: 0; }
     #preview { display: block; margin: 0 auto; max-width: 100%; border: 1px solid var(--line); background: #fff; }
     .hint { font-size: 13px; color: var(--muted); line-height: 1.6; margin: 8px 0 0; }
-    details summary { cursor: pointer; font-weight: 700; }
+    details summary { cursor: pointer; font-weight: 700; margin-top: 12px; }
+    details .row { margin-top: 10px; }
+    #log { margin-top: 10px; }
+    .device { font-weight: 700; flex: 1; }
+    #btnPrint { flex: 1; font-size: 16px; }
+    h1 { margin-top: 0; }
     #progress { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 8px; }
     #progress div { height: 100%; width: 0; background: var(--green); transition: width .15s; }
 </style>
 </head>
 <body>
 <main>
-    <h1>طباعة الوصل عبر البلوتوث</h1>
-
+    <!-- version 9 (2026-12-08): the layout of the mini print dialog of TMZ - the buttons and the status at the top, the
+         settings and the log in one collapsible part (remembered open / closed), the receipt below; no test tools -->
     <div class="card">
+        <h1>طباعة الوصل عبر البلوتوث</h1>
         <div class="row">
-            <label class="field">لغة الطابعة
-                <select id="language">
-                    <option value="tspl">TSPL (وضع الملصقات - XP-P442B)</option>
-                    <option value="escpos">ESC/POS (وضع الإيصالات)</option>
-                </select>
-            </label>
-            <label class="field">عرض الورق
-                <select id="paperWidth">
-                    <option value="80">80 مم (576 نقطة)</option>
-                    <option value="58">58 مم (384 نقطة)</option>
-                    <option value="104">4 إنش 104 مم (832 نقطة)</option>
-                </select>
-            </label>
-            <label class="field" id="channelField" hidden>القناة
-                <select id="channel"></select>
-            </label>
+            <button id="btnPrint" class="green" disabled>طباعة الوصل</button>
+            <button id="btnClose" class="light" hidden>إغلاق والرجوع إلى النظام</button>
         </div>
         <div id="status">بانتظار الوصل...</div>
         <div id="progress"><div></div></div>
-    </div>
-
-    <div class="card">
-        <button id="btnPrint" class="green big" disabled>طباعة الوصل</button>
-        <p class="hint" id="jobHint">افتح هذه الصفحة من «طباعة مصغرة» في النظام، أو استخدم أدوات الاختبار في الأسفل.</p>
-        <canvas id="preview" width="576" height="10" hidden></canvas>
-        <div class="row" style="margin-top: 10px;">
-            <button id="btnClose" class="light" hidden>إغلاق والرجوع إلى النظام</button>
-        </div>
-    </div>
-
-    <div class="card">
-        <details>
-            <summary>أدوات الاختبار والسجل</summary>
-            <div class="row" style="margin-top: 10px;">
-                <button id="btnConnect">اتصال بالطابعة</button>
-                <button id="btnText" class="light" disabled>نص تجريبي</button>
-                <button id="btnSample" class="light">وصل تجريبي</button>
+        <details id="settings">
+            <summary>إعدادات الطابعة والسجل</summary>
+            <div class="row">
+                <label class="field">عرض الورق
+                    <select id="paperWidth">
+                        <option value="80">80 مم (576 نقطة)</option>
+                        <option value="58">58 مم (384 نقطة)</option>
+                        <option value="104">104 مم - 4 إنش (832 نقطة)</option>
+                    </select>
+                </label>
             </div>
-            <p class="hint">أغلق تطبيقات الطابعة الأخرى (Pos-Printer و4Barcode) قبل الاتصال: الطابعة تقبل اتصالاً واحداً.</p>
-            <div class="row" style="justify-content: space-between; margin: 10px 0 8px;">
-                <b>السجل</b>
+            <div class="row">
+                <label class="field">لغة الطابعة
+                    <select id="language">
+                        <option value="tspl">TSPL (وضع الملصقات)</option>
+                        <option value="escpos">ESC/POS (وضع الإيصالات)</option>
+                    </select>
+                </label>
+                <label class="field">القناة
+                    <select id="channel"><option value="">تلقائي (بعد الاتصال)</option></select>
+                </label>
+            </div>
+            <div class="row" style="margin-top: 10px;">
+                <span id="deviceName" class="device">لم تُختر طابعة بعد</span>
                 <button id="btnCopy" class="light">نسخ السجل</button>
             </div>
             <pre id="log"></pre>
         </details>
+    </div>
+
+    <div class="card">
+        <p class="hint" id="jobHint">افتح هذه الصفحة من «طباعة مصغرة» في النظام (زر «طباعة بلوتوث»).</p>
+        <canvas id="preview" width="576" height="10" hidden></canvas>
     </div>
 </main>
 
@@ -102,7 +101,7 @@
 (function () {
     'use strict';
 
-    var PAGE_VERSION = 8;
+    var PAGE_VERSION = 9;
 
     /* ---------------- settings kept in this browser ---------------- */
     function store(key, value) {
@@ -183,11 +182,10 @@
             for (var k = 0; k < writableCharacteristics.length; k++)
                 html += '<option value="' + k + '">' + writableCharacteristics[k].service.uuid.slice(0, 8) + ' / ' + writableCharacteristics[k].uuid.slice(0, 8) + '</option>';
             picker.innerHTML = html;
-            document.getElementById('channelField').hidden = false;
             writeCharacteristic = writableCharacteristics[0];
             log('Writing to ' + writeCharacteristic.uuid);
             setStatus('متصل: ' + (device.name || 'الطابعة'), 'ok');
-            document.getElementById('btnText').disabled = false;
+            document.getElementById('deviceName').textContent = 'الطابعة: ' + (device.name || 'بلا اسم');
             return true;
         } catch (error) {
             setStatus('تعذر الاتصال: ' + error.message, 'bad');
@@ -418,25 +416,17 @@
         } catch (e) { log('Could not read #job: ' + e.message); }
     }
 
-    /* ---------------- test tools ---------------- */
-    var SAMPLE = { title: 'وصل تجريبي', co: 'مستودع أدوية - تجربة', info: [['العميل', 'صيدلية الاختبار'], ['التاريخ', new Date().toLocaleDateString('en-GB')]],
-                   cap: 'الأصناف', lines: [{ n: 'preventiva sunscreen cream 50ml', d: '1 × 12.379', a: '12.379' }, { n: 'whitexpert antipigment cream', d: '2 × 14.448', a: '28.896' }],
-                   tot: [['قبل الضريبة', '41.275'], ['بعد الضريبة', '47.879']], signs: ['توقيع المستلم'], at: new Date().toLocaleString('en-GB') };
-
     document.getElementById('btnPrint').addEventListener('click', printJob);
-    document.getElementById('btnConnect').addEventListener('click', connect);
-    document.getElementById('btnSample').addEventListener('click', function () { showJob(SAMPLE, 'sample'); });
-    document.getElementById('btnText').addEventListener('click', async function () {
-        if (!(await connect())) return;
-        var commands = languageBox.value === 'escpos'
-            ? '\x1B@TMZ TEST (ESC/POS)\n' + (device.name || '') + '\n\x1Bd\x04'
-            : 'SIZE ' + paperMm() + ' mm,25 mm\r\nGAP 0 mm,0 mm\r\nCLS\r\nTEXT 20,20,"3",0,1,1,"TMZ TEST (TSPL)"\r\nTEXT 20,70,"2",0,1,1,"' + (device.name || '') + '"\r\nPRINT 1\r\n';
-        await send(new Uint8Array(asciiBytes(commands)));
-    });
     document.getElementById('channel').addEventListener('change', function () {
-        writeCharacteristic = writableCharacteristics[+this.value] || writeCharacteristic;
+        if (this.value === '' || !writableCharacteristics[+this.value]) return;
+        writeCharacteristic = writableCharacteristics[+this.value];
+        store('channel', writeCharacteristic.uuid);                      // the chosen channel first next time
         log('Writing to ' + writeCharacteristic.uuid);
     });
+    /* the collapsible part open / closed as last time */
+    var settingsPart = document.getElementById('settings');
+    settingsPart.open = store('open') === '1';
+    settingsPart.addEventListener('toggle', function () { store('open', settingsPart.open ? '1' : '0'); });
     document.getElementById('btnClose').addEventListener('click', function () { window.close(); });
     document.getElementById('btnCopy').addEventListener('click', function () { try { navigator.clipboard.writeText(logBox.textContent); setStatus('تم نسخ السجل', 'ok'); } catch (e) { } });
 
