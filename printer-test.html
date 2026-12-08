@@ -101,7 +101,7 @@
 (function () {
     'use strict';
 
-    var PAGE_VERSION = 11;
+    var PAGE_VERSION = 12;
 
     /* ---------------- settings kept in this browser ---------------- */
     function store(key, value) {
@@ -460,11 +460,20 @@
     settingsPart.addEventListener('toggle', function () { store('open', settingsPart.open ? '1' : '0'); });
     /* version 10: some iPhone / iPad Bluetooth browsers open this tab without a link back to TMZ (no opener, the receipt
        comes in the address): the button closes the tab where allowed, else goes back, else says where TMZ is */
+    /* version 12: TMZ sends its own address (#back=): a tab that cannot close itself (the iPad Bluetooth browser)
+       opens TMZ again instead - only an http(s) address is followed */
+    function backAddress() {
+        var match = /[#&]back=([^&]+)/.exec(location.hash);
+        if (!match) return '';
+        try { var address = decodeURIComponent(match[1]); return /^https?:\/\//i.test(address) ? address : ''; } catch (e) { return ''; }
+    }
     document.getElementById('btnClose').addEventListener('click', function () {
         try { window.close(); } catch (e) { }
         setTimeout(function () {
             if (window.closed) return;
-            if (history.length > 1) history.back();
+            var back = backAddress();
+            if (back) location.replace(back);
+            else if (history.length > 1) history.back();
             else setStatus('ارجع إلى تبويب النظام من قائمة التبويبات في المتصفح', 'bad');
         }, 300);
     });
@@ -472,7 +481,7 @@
 
     log('Page ready (version ' + PAGE_VERSION + ': print bridge). bluetooth=' + !!navigator.bluetooth + ', opener=' + !!window.opener);
     /* version 8: opened from TMZ - the close button is there from the start (cancel, or after a failed print) */
-    document.getElementById('btnClose').hidden = !window.opener;
+    document.getElementById('btnClose').hidden = !window.opener && !backAddress();
     readJobFromAddress();
     announceReady();
     setTimeout(announceReady, 700); setTimeout(announceReady, 2000);    // TMZ may still be preparing the receipt
